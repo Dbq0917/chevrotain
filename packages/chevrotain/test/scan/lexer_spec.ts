@@ -297,6 +297,50 @@ function defineLexerSpecs(
         expect(digitsToken.image).to.equal("123");
         expect(digitsToken.startColumn).to.equal(3);
       });
+
+      it("keeps line tracking exact when recovery skips line terminators", () => {
+        const word = createToken({
+          name: "word",
+          pattern: /[a-z]+/,
+        });
+        const myLexer = new Lexer([word], {
+          positionTracking: "full",
+          skipValidations: true,
+        });
+        const input = `first\n${"@@@\n".repeat(40)}good`;
+        const result = myLexer.tokenize(input);
+
+        expect(result.errors).to.have.lengthOf(1);
+        expect(result.errors[0].line).to.equal(1);
+        expect(result.errors[0].column).to.equal(6);
+        expect(result.tokens[1].image).to.equal("good");
+        expect(result.tokens[1].startLine).to.equal(42);
+        expect(result.tokens[1].startColumn).to.equal(1);
+      });
+
+      it("counts line terminators in custom skipped tokens without metadata", () => {
+        const word = createToken({
+          name: "word",
+          pattern: /[a-z]+/,
+        });
+        const comment = createToken({
+          name: "comment",
+          pattern: (text: string, offset: number) => {
+            return /^\/\*[\s\S]*?\*\//.exec(text.substring(offset));
+          },
+          group: Lexer.SKIPPED,
+        });
+        const myLexer = new Lexer([comment, word], {
+          positionTracking: "full",
+          skipValidations: true,
+        });
+        const input = "first /* one\ntwo */ second";
+        const result = myLexer.tokenize(input);
+
+        expect(result.tokens[1].image).to.equal("second");
+        expect(result.tokens[1].startLine).to.equal(2);
+        expect(result.tokens[1].startColumn).to.equal(8);
+      });
     });
 
     const ValidNaPattern = createToken({

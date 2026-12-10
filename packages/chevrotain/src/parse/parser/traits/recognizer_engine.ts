@@ -28,6 +28,7 @@ import {
 import {
   isRecognitionException,
   MismatchedTokenException,
+  NoViableAltException,
   NotAllInputParsedException,
 } from "../../exceptions_public.js";
 import { PROD_TYPE } from "../../grammar/lookahead.js";
@@ -55,6 +56,24 @@ import {
 } from "../../../scan/tokens.js";
 import { Rule } from "@chevrotain/gast";
 import { ParserMethodInternal } from "../types.js";
+
+interface IStackOverflowInfo {
+  token: IToken;
+  previousToken: IToken;
+  ruleStack: string[];
+  ruleOccurrenceStack: number[];
+}
+
+function isCallStackOverflow(error: Error): boolean {
+  if (error instanceof RangeError === false) {
+    return false;
+  }
+  const message = error.message;
+  return (
+    message.includes("Maximum call stack size exceeded") ||
+    message.includes("too much recursion")
+  );
+}
 
 /**
  * This trait is responsible for the runtime parsing engine
@@ -280,6 +299,60 @@ export class RecognizerEngine {
     recoveryValueFunc: Function,
   ): unknown {
     const isFirstInvokedRule = this.RULE_STACK_IDX === 0;
+
+    if (isCallStackOverflow(e)) {
+      const stackOverflowInfo = (
+        e as Error & { chevrotainStackOverflow?: IStackOverflowInfo }
+      ).chevrotainStackOverflow;
+
+      if (stackOverflowInfo === undefined) {
+        if (!isFirstInvokedRule) {
+          // Capture the deepest useful location before unwinding. The root
+          // rule converts this to a normal recognition error and stops cleanly.
+          (
+            e as Error & { chevrotainStackOverflow?: IStackOverflowInfo }
+          ).chevrotainStackOverflow = {
+            token: this.LA_FAST(1),
+            previousToken: this.LA_FAST(0),
+            ruleStack: this.getHumanReadableRuleStack(),
+            ruleOccurrenceStack: this.RULE_OCCURRENCE_STACK.slice(
+              0,
+              this.RULE_OCCURRENCE_STACK_IDX + 1,
+            ),
+          };
+        }
+        // Stack overflow originating directly in the root rule (or in user
+        // code) is not a parser recursion failure and must not be swallowed.
+        throw e;
+      }
+
+      if (isFirstInvokedRule) {
+        const overflowError = new NoViableAltException(
+          "Maximum parser nesting depth exceeded while parsing this input.",
+          stackOverflowInfo.token,
+          stackOverflowInfo.previousToken,
+        );
+        this.SAVE_ERROR(overflowError);
+        overflowError.context = {
+          ruleStack: stackOverflowInfo.ruleStack,
+          ruleOccurrenceStack: stackOverflowInfo.ruleOccurrenceStack,
+        };
+        this.moveToTerminatedState();
+        if (this.outputCst) {
+          const partialCstResult: any =
+            this.CST_STACK[this.CST_STACK.length - 1];
+          if (partialCstResult !== undefined) {
+            partialCstResult.recoveredNode = true;
+            (overflowError as any).partialCstResult = partialCstResult;
+            return partialCstResult;
+          }
+        }
+        return recoveryValueFunc(overflowError);
+      }
+
+      throw e;
+    }
+
     // note the reSync is always enabled for the first rule invocation, because we must always be able to
     // reSync with EOF and just output some INVALID ParseTree
     // during backtracking reSync recovery is disabled, otherwise we can't be certain the backtracking

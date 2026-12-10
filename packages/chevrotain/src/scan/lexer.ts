@@ -262,7 +262,13 @@ export function analyzeTokenTypes(
           pattern: allTransformedPatterns[idx],
           asciiClass,
           longerAlt: patternIdxToLongerAltIdxArr[idx],
-          canLineTerminator: patternIdxToCanLineTerminator[idx],
+          canLineTerminator:
+            patternIdxToCanLineTerminator[idx] ||
+            // Custom patterns may contain line terminators which cannot be
+            // detected during initialization. Without explicit LINE_BREAKS
+            // metadata, inspect matches dynamically to keep positions exact.
+            (patternIdxToIsCustom[idx] &&
+              !Object.hasOwn(onlyRelevantTypes[idx], "LINE_BREAKS")),
           matchType:
             asciiClass !== undefined
               ? ASCII_CLASS_MATCH

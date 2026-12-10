@@ -741,7 +741,17 @@ export class Lexer {
         }
 
         errLength = offset - errorStartOffset;
-        column = this.computeNewColumn(column!, errLength);
+        if (trackLines === true) {
+          const skippedLineTerminators = this.advanceLineColumnAfterError(
+            orgText,
+            errorStartOffset,
+            offset,
+            line!,
+            column!,
+          );
+          line = skippedLineTerminators.line;
+          column = skippedLineTerminators.column;
+        }
         // at this point we either re-synced or reached the end of the input text
         msg = this.config.errorMessageProvider.buildUnexpectedCharactersMessage(
           orgText,
@@ -826,6 +836,46 @@ export class Lexer {
 
   private computeNewColumn(oldColumn: number, imageLength: number) {
     return oldColumn + imageLength;
+  }
+
+  private advanceLineColumnAfterError(
+    text: string,
+    startOffset: number,
+    endOffset: number,
+    line: number,
+    column: number,
+  ): { line: number; column: number } {
+    const lineTerminatorPattern = this.config.lineTerminatorsPattern;
+    let lineTerminatorCount = 0;
+    let lastLineTerminatorEnd = -1;
+
+    lineTerminatorPattern.lastIndex = startOffset;
+    while (lineTerminatorPattern.lastIndex < endOffset) {
+      const previousIndex = lineTerminatorPattern.lastIndex;
+      if (lineTerminatorPattern.test(text) === false) {
+        break;
+      }
+      const foundEnd = lineTerminatorPattern.lastIndex;
+      // A terminator beginning at the end of the skipped range belongs to
+      // the next token (for example a CR before a separately matched LF).
+      if (foundEnd <= previousIndex || foundEnd > endOffset) {
+        break;
+      }
+      lineTerminatorCount++;
+      lastLineTerminatorEnd = foundEnd;
+    }
+
+    if (lineTerminatorCount === 0) {
+      return {
+        line,
+        column: this.computeNewColumn(column, endOffset - startOffset),
+      };
+    }
+
+    return {
+      line: line + lineTerminatorCount,
+      column: endOffset - lastLineTerminatorEnd + 1,
+    };
   }
 
   // Place holder, will be replaced by the correct variant according to the locationTracking option at runtime.
